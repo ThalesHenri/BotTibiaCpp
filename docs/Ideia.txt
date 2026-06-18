@@ -1,0 +1,140 @@
+-Simular um jogador,{
+
+     -ler os inputs do jogo(pra saber posiçao, açoes do jogador){
+
+        opções:    1- Ler diretamente da memoria RAM, que envia pro client(Mais Complicado)
+
+                *2- Ler diretamente da GUI do jogo(Mais Fácil) 'OPENCV'*ESCOLHIDA
+
+}
+
+    -criar rotinas de comandos{
+	-Farmar
+	-Lootear
+	-Matar Boss
+}
+
+
+ESTRUTURA DE DESENVOLVIMENTO DO BOT (ABORDAGEM VISÃO COMPUTACIONAL)
+
+1. MÓDULO DE LEITURA (INPUTS DO JOGO)
+   - Método Escolhido: Visão Computacional (OpenCV)
+   - Objetivo: Interpretar a GUI do jogo sem manipular memória RAM.
+   - Sub-tarefas:
+     a) Captura de tela (Screen Capture) via WinAPI.
+     b) Identificação de status (HP/Mana) via filtragem de cor/OCR.
+     c) Identificação de entidades STRUCTS (monstros/loot) via Template Matching.
+
+2. SISTEMA DE LOCOMOÇÃO (Navegação X, Y)
+   - Estratégia: Mapeamento de coordenadas baseadas no Minimapa ou detecção de obstáculos.
+   - Implementação:
+     - Leitura de posição via minimapa.
+     - Sistema de busca de caminho (Pathfinding) para coordenadas destino.
+
+3. MÓDULO DE INTELIGÊNCIA E AÇÕES (Rotinas)
+   - Objetivo: Automação lógica de tarefas.
+   - Rotinas pré-definidas:
+     - Farmar (Loop de procura + ataque + coleta).
+     - Matar Boss (Rotina de alta prioridade, gestão de recursos).
+     - Cura Automática (Monitoramento constante de HP).
+
+4. SISTEMA DE COMBATE
+   - Auto-Attack: Detecção de alvo e clique/hotkey.
+   - Spells: Gestão de tempo de recarga (Cooldown) e custo de Mana.
+   - Prioridades: Gestão de alvos múltiplos (Targeting).
+
+5. INTERFACE DO USUÁRIO (GUI para Gerenciamento)
+   - Objetivo: Controle centralizado do Bot.
+   - Funcionalidades:
+     - Botão Iniciar/Parar.
+     - Configuração de "Priority List" (o que atacar primeiro).
+     - Log de atividades (Status do farm, XP/h, mortes).
+     - Ajuste de parâmetros (ex: % de HP para usar cura).
+
+6. MÓDULO DE SAÍDA (Output de Comandos)
+   - Simulação de hardware (SendInput API).
+   - Movimentação de mouse e pressionamento de teclas simulando inputs humanos.
+
+
+
+================================================================================
+ARQUITETURA DO BOT - TIBIA CV (RAYLIB + OPENCV)
+================================================================================
+
+[ESTRUTURA DE PASTAS DO PROJETO]
+├── src/
+│   ├── main.cpp                  # Inicialização, Loop Principal (Raylib) e Threads
+│   ├── core/
+│   │   ├── State.hpp             # Estruturas de dados globais (Thread-safe)
+│   │   └── Config.hpp            # Configurações globais (Hotkeys, limites de HP)
+│   ├── modules/
+│   │   ├── Capture.hpp/.cpp      # Captura de tela via WinAPI (BitBlt/PrintWindow)
+│   │   ├── Vision.hpp/.cpp       # Processamento OpenCV (Cor, Template Matching)
+│   │   ├── Input.hpp/.cpp        # Simulação de Teclado/Mouse (SendInput)
+│   │   └── Brain.hpp/.cpp        # Máquina de Estados (Lógica: Farm, Healer, Target)
+│   └── ui/
+│       └── Overlay.hpp/.cpp      # Renderização da GUI e Desenhos na Tela (Raylib)
+├── assets/
+│   ├── templates/                # Imagens recortadas dos monstros (Battle List / Tela)
+│   └── config.ini                # Arquivo de configuração persistente
+└── CMakeLists.txt                # Configuração de build (Vcpkg / OpenCV + Raylib)
+
+================================================================================
+FLUXO DE DADOS E ARQUITETURA DE THREADS (MUTEX COMPARTILHADO)
+================================================================================
+
++-------------------------------------------------------------------------+
+|                        MIND / ESTADO GLOBAL                             |
+|  Guarda: hp_atual, mana_atual, target_detectado, x_pos, y_pos, status   |
++-------------------------------------------------------------------------+
+       ^                           ^                           |
+       | (Atualiza)                | (Atualiza)                | (Lê Estado)
++--------------+                 +--------------+            +--------------+
+|   THREAD 1 |               |   THREAD 2|            |   THREAD 3    |
+|   (CAP&CV)  |               |   (BRAIN)    |            |   (RAYLIB)       |
+|                      |               |                     |            |                        |
+| 1. WinAPI     |               | 1. Avalia HP |           | 1. Renderiza   |
+|    Capture     |               |    e Mana    |            |    Janela           |
+| 2. OpenCV   |----------> | 2. Decide    |            |    Transpar.      |
+|    Process   | (Sinais)   |    Ação        |             | 2. Desenha     |
+| 3. Atualiza  |                | 3. Dispara   |             |    Status e       |
+|    Estado    |                 |    SendInput |            |    Overlays      |
++--------------+                 +--------------+                 +--------------+
+
+================================================================================
+DETALHAMENTO DOS COMPONENTES
+================================================================================
+
+1. CORE (Mente do Bot)
+   - State.hpp: Usa std::mutex para garantir que a Thread do OpenCV possa escrever
+     o HP atual e a Thread da Raylib possa ler esse valor ao mesmo tempo sem crashar.
+   - Config.hpp: Armazena mapeamento de teclas (Ex: F1 = Exura, F2 = Mana Potion).
+
+2. MODULES (Os Músculos e os Olhos)
+   - Capture: Tira "prints" rápidos apenas da região interna do cliente do Tibia.
+   - Vision: Recebe o print da Capture, transforma em cv::Mat. 
+     * Analisa a barra de vida (Filtragem por cor de pixels: Verde/Vermelho).
+     * Analisa a Battle List usando cv::matchTemplate para achar os monstros.
+   - Brain: Contém a máquina de estados (FSM). 
+     * Se Estado == IDLE -> Procura monstro.
+     * Se Estado == COMBAT -> Ataca e gerencia Spells.
+     * Se HP < Limite -> Interrompe tudo e cura imediatamente (Prioridade Máxima).
+   - Input: Implementa wrappers para a função SendInput da WinAPI, simulando cliques 
+     em coordenadas relativas e pressões de teclas com delays aleatórios (anti-ban).
+
+3. UI / OVERLAY (A Interface)
+   - Overlay: Inicializa a Raylib com as flags FLAG_WINDOW_TRANSPARENT, FLAG_WINDOW_TOPMOST 
+     e FLAG_WINDOW_UNFOCUSED.
+   - Desenha o painel de controle do Bot em um canto da tela.
+   - Desenha retângulos verdes ao redor dos monstros que o OpenCV detectou na tela do jogo.
+
+================================================================================
+PROCESSO DE EXECUÇÃO (PASSO A PASSO NO MAIN LOOP)
+================================================================================
+1. Main inicializa Raylib e cria a janela de overlay.
+2. Main spawna a Thread de Captura/Visão e a Thread da Lógica (Brain) em segundo plano.
+3. Thread de Visão roda em loop infinito capturando a tela a ~30-60 FPS e atualizando o Estado.
+4. Thread Brain roda avaliando o Estado e enviando inputs.
+5. Loop Principal da Raylib (Thread Main) roda desenhando a GUI na tela com base no Estado.
+6. Ao fechar a janela da Raylib, o programa sinaliza as outras threads para encerrarem com segurança.
+================================================================================
